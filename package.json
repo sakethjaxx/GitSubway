@@ -1,0 +1,188 @@
+{
+  "name": "gitsubway",
+  "displayName": "GitSubway",
+  "description": "Ultra-fast, zero-dependency Git commit graph visualizer styled as a metropolitan transit map.",
+  "version": "1.0.0",
+  "publisher": "gitsubway",
+  "author": "GitSubway Team",
+  "license": "MIT",
+  "homepage": "https://github.com/gitsubway/gitsubway#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gitsubway/gitsubway.git"
+  },
+  "bugs": {
+    "url": "https://github.com/gitsubway/gitsubway/issues"
+  },
+  "icon": "resources/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Visualization",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "subway",
+    "transit",
+    "graph",
+    "dag",
+    "scm",
+    "commit",
+    "visualizer",
+    "fast"
+  ],
+  "main": "./dist/extension.js",
+  "browser": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:gitsubway.open",
+    "onCommand:gitsubway.refresh",
+    "onView:gitsubway.view"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gitsubway-container",
+          "title": "GitSubway",
+          "icon": "resources/subway-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "gitsubway-container": [
+        {
+          "id": "gitsubway.view",
+          "name": "Transit Map",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gitsubway.open",
+        "title": "Open Subway Map (Editor Tab)",
+        "category": "GitSubway",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "gitsubway.refresh",
+        "title": "Refresh Transit Graph",
+        "category": "GitSubway",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "gitsubway.checkout",
+        "title": "Checkout Station Commit",
+        "category": "GitSubway",
+        "icon": "$(git-commit)"
+      },
+      {
+        "command": "gitsubway.createBranch",
+        "title": "Create Branch at Station",
+        "category": "GitSubway",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gitsubway.reset",
+        "title": "Reset to Station Commit",
+        "category": "GitSubway",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "gitsubway.diff",
+        "title": "View Diff with Parent",
+        "category": "GitSubway",
+        "icon": "$(diff)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "gitsubway.refresh",
+          "when": "view == gitsubway.view",
+          "group": "navigation@1"
+        },
+        {
+          "command": "gitsubway.open",
+          "when": "view == gitsubway.view",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "gitsubway.open"
+        },
+        {
+          "command": "gitsubway.refresh"
+        },
+        {
+          "command": "gitsubway.checkout"
+        },
+        {
+          "command": "gitsubway.createBranch"
+        },
+        {
+          "command": "gitsubway.reset"
+        },
+        {
+          "command": "gitsubway.diff"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "GitSubway",
+      "properties": {
+        "gitsubway.maxCommits": {
+          "type": "integer",
+          "default": 1000,
+          "minimum": 50,
+          "maximum": 10000,
+          "description": "Maximum number of commits to fetch and render."
+        },
+        "gitsubway.autoRefresh": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically refresh transit map when .git repository changes are detected."
+        },
+        "gitsubway.rowHeight": {
+          "type": "integer",
+          "default": 40,
+          "minimum": 24,
+          "maximum": 80,
+          "description": "Vertical spacing (in pixels) allocated per commit row."
+        },
+        "gitsubway.laneWidth": {
+          "type": "integer",
+          "default": 24,
+          "minimum": 16,
+          "maximum": 48,
+          "description": "Horizontal spacing (in pixels) between transit lanes."
+        }
+      }
+    }
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build:prod",
+    "build": "node esbuild.config.mjs",
+    "build:prod": "node esbuild.config.mjs --production",
+    "watch": "node esbuild.config.mjs --watch",
+    "check": "tsc --noEmit",
+    "pretest": "npm run check && npm run build:prod",
+    "test": "tsx --test \"tests/unit/**/*.test.ts\"",
+    "preview": "node preview/server.mjs",
+    "package": "npm run build:prod && vsce package --no-dependencies"
+  }
+}

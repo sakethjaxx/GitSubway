@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GitSubway — Standalone Preview</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 0;
+      background: #1e1e2e;
+      color: #cdd6f4;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+    }
+    /* VS Code CSS variable polyfills for standalone mode */
+    :root {
+      --vscode-editor-background: #1e1e2e;
+      --vscode-editor-foreground: #cdd6f4;
+      --vscode-font-family: 'Segoe UI', system-ui, sans-serif;
+      --vscode-titleBar-activeBackground: #181825;
+      --vscode-panel-border: #313244;
+      --vscode-sideBar-background: #181825;
+      --vscode-input-background: #1e1e2e;
+      --vscode-input-foreground: #cdd6f4;
+      --vscode-input-border: #45475a;
+      --vscode-list-activeSelectionBackground: #2a2d4a;
+      --vscode-list-hoverBackground: rgba(255,255,255,0.05);
+      --vscode-descriptionForeground: #6c7086;
+      --vscode-foreground: #cdd6f4;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 3px; }
+    button:hover { filter: brightness(1.15); }
+    button:active { filter: brightness(0.9); }
+    .meta-row:hover { background: rgba(255,255,255,0.05) !important; }
+
+    /* Preview toolbar */
+    #preview-controls {
+      position: fixed;
+      top: 0; right: 0;
+      z-index: 9999;
+      display: flex;
+      gap: 6px;
+      padding: 6px 10px;
+      background: rgba(24,24,37,0.95);
+      border-bottom-left-radius: 8px;
+      border: 1px solid #313244;
+      border-top: none;
+      border-right: none;
+    }
+    #preview-controls button {
+      padding: 4px 10px;
+      background: #38BDF822;
+      border: 1px solid #38BDF855;
+      border-radius: 4px;
+      color: #38BDF8;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    #preview-controls label {
+      font-size: 11px;
+      color: #888;
+      align-self: center;
+    }
+  </style>
+</head>
+<body>
+
+<!-- Preview dataset controls (not present in extension mode) -->
+<div id="preview-controls">
+  <label>🚇 Preview:</label>
+  <button onclick="loadDataset('simple')">Simple Linear</button>
+  <button onclick="loadDataset('feature')">Feature Branches</button>
+  <button onclick="loadDataset('complex')">Complex DAG</button>
+  <button onclick="loadDataset('large')">Large (500 commits)</button>
+</div>
+
+<div id="app"></div>
+<script src="webview.js"></script>
+<script>
+// ─── Standalone Preview Harness ───────────────────────────────────────────────
+// Simulates the VS Code extension host's postMessage API using mock datasets.
+// This allows visual testing in any browser without launching VS Code.
+
+const TRACK_COLORS = ['#38BDF8','#A855F7','#22C55E','#F59E0B','#EC4899','#06B6D4'];
+const ROW_H = 40;
+const LANE_W = 24;
+const STATION_R = 5;
+
+function laneToX(l) { return STATION_R + l * LANE_W; }
+function rowToY(r) { return ROW_H / 2 + r * ROW_H; }
+
+function makePath(cr, cl, pr, pl) {
+  const x1 = laneToX(cl), y1 = rowToY(cr);
+  const x2 = laneToX(pl), y2 = rowToY(pr);
+  if (x1 === x2) return `M ${x1} ${y1} L ${x2} ${y2}`;
+  const dy = y2 - y1;
+  return `M ${x1} ${y1} C ${x1} ${y1+dy/2}, ${x2} ${y1+dy/2}, ${x2} ${y2}`;
+}
+
+const sha = (n) => ('000000' + Math.abs(Math.sin(n)*1e7|0).toString(16)).slice(-7);
+const authors = ['Alice', 'Bob', 'Charlie', 'Diana', 'Eve'];
+const subjects = [
+  'feat: add subway lane compositor',
+  'fix: bezier curve vertical exit',
+  'chore: update dependencies',
+  'refactor: virtualize station scroller',
+  'docs: update README with transit map guide',
+  'test: add lane allocator edge cases',
+  'perf: reduce SVG redraw on scroll',
+  'feat: implement journey planner BFS',
+  'fix: handle octopus merge topology',
+  'release: v1.0.0 production packaging'
+];
+
+function makeCommit(hash, shortHash, parentHashes, row, lane, colorIdx, stationType, refs) {
+  const x1 = laneToX(lane), y1 = rowToY(row);
+  const tracks = parentHashes.map((ph, pi) => {
+    const pr = row + Math.floor(Math.random() * 3) + 1;
+    const pl = lane;
+    return {
+      childHash: hash, parentHash: ph,
+      fromLane: lane, fromRow: row,
+      toLane: pl, toRow: pr,
+      pathData: makePath(row, lane, pr, pl),
+      color: TRACK_COLORS[colorIdx % 6],
+      isStash: false
+    };
+  });
+  return {
+    hash, shortHash, parentHashes,
+    authorName: authors[row % authors.length],
+    relativeDate: `${row} hours ago`,
+    refs: refs || [],
+    subject: subjects[row % subjects.length],
+    row, lane, color: TRACK_COLORS[colorIdx % 6],
+    stationType, tracks
+  };
+}
+
+function buildDataset(spec) {
+  // spec: array of {lane, parents: [rowOffset], refs, type}
+  const commits = [];
+  const hashes = spec.map((_, i) => sha(i + 1000));
+
+  for (let i = 0; i < spec.length; i++) {
+    const s = spec[i];
+    const parentHashes = (s.parents || []).map(offset => hashes[i + offset]);
+    const type = s.type || (parentHashes.length > 1 ? 'merge' : i === 0 ? 'branch_tip' : 'normal');
+    commits.push(makeCommit(hashes[i], hashes[i].slice(0,7), parentHashes, i, s.lane, s.lane, type, s.refs || []));
+  }
+
+  const maxLane = Math.max(...spec.map(s => s.lane));
+  const svgWidth = STATION_R + maxLane * LANE_W + STATION_R + LANE_W;
+  const svgHeight = commits.length * ROW_H;
+
+  // Recompute tracks with proper parent positions
+  for (const commit of commits) {
+    commit.tracks = commit.parentHashes.map(ph => {
+      const parent = commits.find(c => c.hash === ph);
+      if (!parent) return null;
+      return {
+        childHash: commit.hash, parentHash: ph,
+        fromLane: commit.lane, fromRow: commit.row,
+        toLane: parent.lane, toRow: parent.row,
+        pathData: makePath(commit.row, commit.lane, parent.row, parent.lane),
+        color: commit.color,
+        isStash: false
+      };
+    }).filter(Boolean);
+  }
+
+  return { commits, svgWidth, svgHeight, totalRows: commits.length };
+}
+
+const DATASETS = {
+  simple: () => buildDataset([
+    { lane: 0, parents: [], refs: ['HEAD -> main', 'origin/main'] },
+    { lane: 0, parents: [1] },
+    { lane: 0, parents: [1], refs: ['tag: v1.0.0'] },
+    { lane: 0, parents: [1] },
+    { lane: 0, parents: [1] },
+    { lane: 0, parents: [], refs: ['initial commit'] }
+  ]),
+
+  feature: () => buildDataset([
+    { lane: 0, parents: [1,2], refs: ['HEAD -> main'], type: 'merge' },
+    { lane: 0, parents: [1] },
+    { lane: 1, parents: [3], refs: ['feature/auth'], type: 'branch_tip' },
+    { lane: 0, parents: [1], refs: ['origin/main'] },
+    { lane: 1, parents: [1] },
+    { lane: 0, parents: [1] },
+    { lane: 0, parents: [], refs: ['tag: v0.9.0'] }
+  ]),
+
+  complex: () => buildDataset([
+    { lane: 0, parents: [1,2], refs: ['HEAD -> main'], type: 'merge' },
+    { lane: 0, parents: [1] },
+    { lane: 2, parents: [4], refs: ['hotfix/sec-patch'], type: 'branch_tip' },
+    { lane: 0, parents: [1,4], type: 'merge' },
+    { lane: 1, parents: [2], refs: ['feature/transit-hud'], type: 'branch_tip' },
+    { lane: 0, parents: [1] },
+    { lane: 1, parents: [1] },
+    { lane: 0, parents: [1] },
+    { lane: 0, parents: [1], refs: ['origin/main', 'tag: v1.1.0'] },
+    { lane: 2, parents: [1], refs: ['release/1.2'], type: 'branch_tip' },
+    { lane: 0, parents: [], refs: ['tag: v1.0.0'] }
+  ]),
+
+  large: () => {
+    const spec = [];
+    const r = () => Math.random();
+    spec.push({ lane: 0, parents: [], refs: ['HEAD -> main'] });
+    for (let i = 1; i < 500; i++) {
+      const lane = i % 20 === 0 ? 1 + Math.floor(r() * 3) : (spec[i-1]?.lane || 0);
+      const parents = [1];
+      if (i % 15 === 0 && i > 3) parents.push(3); // occasional merges
+      const refs = [];
+      if (i % 50 === 0) refs.push(`tag: v${(i/50).toFixed(1)}`);
+      spec.push({ lane, parents, refs });
+    }
+    return buildDataset(spec);
+  }
+};
+
+function loadDataset(name) {
+  const data = DATASETS[name]();
+  // Simulate window.postMessage from extension host
+  window.dispatchEvent(new MessageEvent('message', {
+    data: {
+      command: 'loadGraph',
+      data,
+      isDegraded: name === 'large',
+      warning: name === 'large' ? 'Preview: rendering 500 mock commits.' : undefined,
+      headBranch: 'main',
+      aheadBehind: '↑2 ↓0'
+    }
+  }));
+}
+
+// Auto-load on boot
+window.addEventListener('load', () => {
+  setTimeout(() => loadDataset('complex'), 100);
+});
+</script>
+</body>
+</html>
+
