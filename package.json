@@ -2,7 +2,7 @@
   "name": "gitsubway",
   "displayName": "GitSubway",
   "description": "Ultra-fast, zero-dependency Git commit graph visualizer styled as a metropolitan transit map.",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "publisher": "gitsubway",
   "author": "GitSubway Team",
   "license": "MIT",
@@ -35,11 +35,11 @@
     "fast"
   ],
   "main": "./dist/extension.js",
-  "browser": "./dist/extension.js",
   "activationEvents": [
     "onStartupFinished",
     "onCommand:gitsubway.open",
     "onCommand:gitsubway.refresh",
+    "onView:gitsubway.stations",
     "onView:gitsubway.view"
   ],
   "contributes": {
@@ -54,6 +54,10 @@
     },
     "views": {
       "gitsubway-container": [
+        {
+          "id": "gitsubway.stations",
+          "name": "Stations & Controls"
+        },
         {
           "id": "gitsubway.view",
           "name": "Transit Map",
@@ -103,13 +107,30 @@
       "view/title": [
         {
           "command": "gitsubway.refresh",
-          "when": "view == gitsubway.view",
+          "when": "view == gitsubway.view || view == gitsubway.stations",
           "group": "navigation@1"
         },
         {
           "command": "gitsubway.open",
-          "when": "view == gitsubway.view",
+          "when": "view == gitsubway.view || view == gitsubway.stations",
           "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "gitsubway.diff",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "inline@1"
+        },
+        {
+          "command": "gitsubway.checkout",
+          "when": "view == gitsubway.stations && (viewItem == station || viewItem == branch)",
+          "group": "inline@2"
+        },
+        {
+          "command": "gitsubway.createBranch",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "inline@3"
         }
       ],
       "commandPalette": [

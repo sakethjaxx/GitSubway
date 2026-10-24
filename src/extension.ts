@@ -5,6 +5,7 @@
  *   - GitClient: headless git log subprocess
  *   - GraphComposer: DAG → TransitGraphData
  *   - GitWatcher: .git/HEAD + refs auto-refresh
+ *   - GitSubwayTreeProvider: Native VS Code TreeView in Activity Bar Sidebar (0ms instant load)
  *   - GitSubwayViewProvider: VS Code WebviewView in Activity Bar Sidebar
  *   - SubwayPanel: VS Code WebviewPanel in Editor Tab
  *   - GitSubwayDiffProvider: TextDocumentContentProvider for scheme `gitsubway-diff`
@@ -14,16 +15,208 @@
 import * as vscode from 'vscode';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { GitClient } from './git/gitClient';
 import { buildTransitGraph } from './graph/graphComposer';
 import { GitWatcher } from './git/gitWatcher';
+
+const execFileAsync = promisify(execFile);
 
 // ─── Shared State ─────────────────────────────────────────────────────────────
 
 let panel: vscode.WebviewPanel | undefined;
 let gitWatcher: GitWatcher | undefined;
 let extensionUri: vscode.Uri;
+let treeProvider: GitSubwayTreeProvider | undefined;
+let autoOpenedPanelOnce = false;
 const activeWebviews = new Set<vscode.Webview>();
+let lastGraphPayload: Record<string, unknown> | null = null;
+
+// ─── Native Sidebar TreeView (Stations & Controls) ────────────────────────────
+
+class SubwayTreeItem extends vscode.TreeItem {
+  public targetRef?: string | undefined;
+  public parentRef?: string | undefined;
+  public groupKind?: 'branches' | 'stations' | 'actions' | undefined;
+
+  constructor(
+    label: string,
+    collapsibleState: vscode.TreeItemCollapsibleState = vscode.TreeItemCollapsibleState.None
+  ) {
+    super(label, collapsibleState);
+  }
+}
+
+class GitSubwayTreeProvider implements vscode.TreeDataProvider<SubwayTreeItem> {
+  public static readonly viewType = 'gitsubway.stations';
+  private _onDidChangeTreeData = new vscode.EventEmitter<SubwayTreeItem | undefined | void>();
+  readonly onDidChangeTreeData = this._onDidChangeTreeData.event;
+
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  public refresh(): void {
+    this._onDidChangeTreeData.fire();
+  }
+
+  public getTreeItem(element: SubwayTreeItem): vscode.TreeItem {
+    return element;
+  }
+
+  public async getChildren(element?: SubwayTreeItem): Promise<SubwayTreeItem[]> {
+    // Auto-open the full-screen Subway Map in Editor Tab the first time the user opens the sidebar
+    if (!element && !autoOpenedPanelOnce) {
+      autoOpenedPanelOnce = true;
+      setTimeout(() => {
+        openSubwayPanel(this.context);
+      }, 50);
+    }
+
+    const repoPath = await getRepoPath();
+
+    if (!element) {
+      const openMapItem = new SubwayTreeItem(
+        '🚇 Open Full Subway Map (Editor Tab)',
+        vscode.TreeItemCollapsibleState.None
+      );
+      openMapItem.description = 'Interactive Canvas';
+      openMapItem.tooltip = 'Open the full-screen interactive GitSubway transit map in an editor tab';
+      openMapItem.iconPath = new vscode.ThemeIcon('link-external', new vscode.ThemeColor('charts.blue'));
+      openMapItem.command = {
+        command: 'gitsubway.open',
+        title: 'Open Subway Map (Editor Tab)'
+      };
+
+      if (!repoPath) {
+        const initItem = new SubwayTreeItem(
+          'Initialize Git Repository',
+          vscode.TreeItemCollapsibleState.None
+        );
+        initItem.iconPath = new vscode.ThemeIcon('repo-create');
+        initItem.command = {
+          command: 'gitsubway.init',
+          title: 'Initialize Git Repository'
+        };
+        return [openMapItem, initItem];
+      }
+
+      const branchesGroup = new SubwayTreeItem(
+        'Transit Lines (Branches)',
+        vscode.TreeItemCollapsibleState.Expanded
+      );
+      branchesGroup.groupKind = 'branches';
+      branchesGroup.iconPath = new vscode.ThemeIcon('git-branch', new vscode.ThemeColor('charts.purple'));
+
+      const stationsGroup = new SubwayTreeItem(
+        'Recent Stations (Commits)',
+        vscode.TreeItemCollapsibleState.Expanded
+      );
+      stationsGroup.groupKind = 'stations';
+      stationsGroup.iconPath = new vscode.ThemeIcon('git-commit', new vscode.ThemeColor('charts.green'));
+
+      const actionsGroup = new SubwayTreeItem(
+        'Quick Transit Controls',
+        vscode.TreeItemCollapsibleState.Collapsed
+      );
+      actionsGroup.groupKind = 'actions';
+      actionsGroup.iconPath = new vscode.ThemeIcon('tools', new vscode.ThemeColor('charts.orange'));
+
+      return [openMapItem, branchesGroup, stationsGroup, actionsGroup];
+    }
+
+    if (!repoPath) return [];
+    const client = makeClient(repoPath);
+
+    if (element.groupKind === 'branches') {
+      const [branches, headBranch] = await Promise.all([
+        client.getBranches(),
+        getHeadBranch(repoPath)
+      ]);
+      if (branches.length === 0) {
+        const empty = new SubwayTreeItem('No branches yet');
+        empty.iconPath = new vscode.ThemeIcon('info');
+        return [empty];
+      }
+      const colors = ['charts.blue', 'charts.purple', 'charts.green', 'charts.orange', 'charts.red', 'charts.yellow'];
+      return branches.map((b, idx) => {
+        const isHead = b === headBranch;
+        const item = new SubwayTreeItem(b, vscode.TreeItemCollapsibleState.None);
+        item.targetRef = b;
+        item.contextValue = 'branch';
+        item.description = isHead ? '● HEAD (Active Line)' : 'Click to checkout';
+        item.tooltip = `Checkout branch ${b}`;
+        item.iconPath = new vscode.ThemeIcon(
+          isHead ? 'pass-filled' : 'git-branch',
+          new vscode.ThemeColor(colors[idx % colors.length]!)
+        );
+        item.command = {
+          command: 'gitsubway.checkout',
+          title: 'Checkout Branch',
+          arguments: [b]
+        };
+        return item;
+      });
+    }
+
+    if (element.groupKind === 'stations') {
+      const log = await client.getCommits({ maxCommits: 50, suppressErrors: true });
+      if (log.commits.length === 0) {
+        const empty = new SubwayTreeItem('No station commits found');
+        empty.iconPath = new vscode.ThemeIcon('info');
+        return [empty];
+      }
+      const colors = ['charts.blue', 'charts.purple', 'charts.green', 'charts.orange', 'charts.red', 'charts.yellow'];
+      return log.commits.map((c, idx) => {
+        const item = new SubwayTreeItem(`${c.shortHash}  ${c.subject}`, vscode.TreeItemCollapsibleState.None);
+        item.targetRef = c.hash;
+        if (c.parentHashes[0]) {
+          item.parentRef = c.parentHashes[0];
+        }
+        item.contextValue = 'station';
+        const refText = c.refs.length > 0 ? `[${c.refs.join(', ')}] · ` : '';
+        item.description = `${refText}${c.relativeDate}`;
+        item.tooltip = `${c.hash}\nAuthor: ${c.authorName} (${c.relativeDate})\n${c.subject}\n\nClick to view diff`;
+        const isMerge = c.parentHashes.length > 1;
+        item.iconPath = new vscode.ThemeIcon(
+          isMerge ? 'git-merge' : 'circle-filled',
+          new vscode.ThemeColor(colors[idx % colors.length]!)
+        );
+        item.command = {
+          command: 'gitsubway.diff',
+          title: 'View Commit Diff',
+          arguments: [c.hash, c.parentHashes[0]]
+        };
+        return item;
+      });
+    }
+
+    if (element.groupKind === 'actions') {
+      const refreshItem = new SubwayTreeItem('Refresh Transit Graph');
+      refreshItem.iconPath = new vscode.ThemeIcon('refresh');
+      refreshItem.command = { command: 'gitsubway.refresh', title: 'Refresh' };
+
+      const checkoutItem = new SubwayTreeItem('Checkout Station or Branch...');
+      checkoutItem.iconPath = new vscode.ThemeIcon('git-commit');
+      checkoutItem.command = { command: 'gitsubway.checkout', title: 'Checkout' };
+
+      const branchItem = new SubwayTreeItem('Create New Branch at Station...');
+      branchItem.iconPath = new vscode.ThemeIcon('git-branch');
+      branchItem.command = { command: 'gitsubway.createBranch', title: 'Create Branch' };
+
+      const diffItem = new SubwayTreeItem('Compare Station Diff...');
+      diffItem.iconPath = new vscode.ThemeIcon('diff');
+      diffItem.command = { command: 'gitsubway.diff', title: 'View Diff' };
+
+      const resetItem = new SubwayTreeItem('Reset Current Branch to Station...');
+      resetItem.iconPath = new vscode.ThemeIcon('discard');
+      resetItem.command = { command: 'gitsubway.reset', title: 'Reset' };
+
+      return [refreshItem, checkoutItem, branchItem, diffItem, resetItem];
+    }
+
+    return [];
+  }
+}
 
 // ─── TextDocumentContentProvider for Commit Diffs ─────────────────────────────
 
@@ -36,7 +229,6 @@ class GitSubwayDiffProvider implements vscode.TextDocumentContentProvider {
     const repoPath = await getRepoPath();
     if (!repoPath) return 'No Git repository detected.';
 
-    // Extract commit hash from URI path or authority, e.g. gitsubway-diff://commit/<hash>.diff
     const raw = uri.path.replace(/^\//, '').replace(/\.diff$/, '') || uri.authority;
     if (!raw || raw === 'empty') return '';
 
@@ -68,11 +260,15 @@ class GitSubwayViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist')]
+      localResourceRoots: [
+        extensionUri,
+        vscode.Uri.joinPath(extensionUri, 'dist'),
+        vscode.Uri.joinPath(extensionUri, 'resources')
+      ]
     };
 
-    webviewView.webview.html = buildWebviewHtml(webviewView.webview);
     activeWebviews.add(webviewView.webview);
+    webviewView.webview.html = buildWebviewHtml(webviewView.webview);
 
     webviewView.onDidDispose(() => {
       activeWebviews.delete(webviewView.webview);
@@ -87,16 +283,63 @@ class GitSubwayViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {
-        refreshGraph();
+        activeWebviews.add(webviewView.webview);
+        if (lastGraphPayload) {
+          try {
+            webviewView.webview.postMessage(lastGraphPayload);
+          } catch {
+            // ignore
+          }
+        }
+        void refreshGraph(webviewView.webview);
       }
     });
 
-    // Ensure watcher is running
-    ensureGitWatcher();
+    if (!autoOpenedPanelOnce) {
+      autoOpenedPanelOnce = true;
+      setTimeout(() => {
+        openSubwayPanel(this.context);
+      }, 50);
+    }
 
-    // Initial load
-    refreshGraph();
+    void ensureGitWatcher();
+    if (lastGraphPayload) {
+      try {
+        webviewView.webview.postMessage(lastGraphPayload);
+      } catch {
+        // ignore
+      }
+    }
+    void refreshGraph(webviewView.webview);
   }
+}
+
+// ─── Helper to extract hash/ref from command argument ─────────────────────────
+
+function extractRefArg(arg: unknown): string | undefined {
+  if (typeof arg === 'string' && arg.trim().length > 0) {
+    return arg.trim();
+  }
+  if (arg && typeof arg === 'object' && 'targetRef' in arg) {
+    const ref = (arg as SubwayTreeItem).targetRef;
+    if (typeof ref === 'string' && ref.trim().length > 0) {
+      return ref.trim();
+    }
+  }
+  return undefined;
+}
+
+function extractParentArg(arg1: unknown, arg2: unknown): string | undefined {
+  if (typeof arg2 === 'string' && arg2.trim().length > 0) {
+    return arg2.trim();
+  }
+  if (arg1 && typeof arg1 === 'object' && 'parentRef' in arg1) {
+    const p = (arg1 as SubwayTreeItem).parentRef;
+    if (typeof p === 'string' && p.trim().length > 0) {
+      return p.trim();
+    }
+  }
+  return undefined;
 }
 
 // ─── Activation ───────────────────────────────────────────────────────────────
@@ -104,13 +347,13 @@ class GitSubwayViewProvider implements vscode.WebviewViewProvider {
 export function activate(context: vscode.ExtensionContext): void {
   extensionUri = context.extensionUri;
 
-  // Register Diff Content Provider
-  const diffProvider = new GitSubwayDiffProvider();
+  // 1. Register Native Sidebar TreeView Provider ('gitsubway.stations')
+  treeProvider = new GitSubwayTreeProvider(context);
   context.subscriptions.push(
-    vscode.workspace.registerTextDocumentContentProvider(GitSubwayDiffProvider.scheme, diffProvider)
+    vscode.window.registerTreeDataProvider(GitSubwayTreeProvider.viewType, treeProvider)
   );
 
-  // Register Activity Bar Sidebar View Provider
+  // 2. Register Sidebar WebviewView Provider ('gitsubway.view')
   const sidebarProvider = new GitSubwayViewProvider(context);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(GitSubwayViewProvider.viewType, sidebarProvider, {
@@ -118,25 +361,32 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  // 3. Register Diff Content Provider
+  const diffProvider = new GitSubwayDiffProvider();
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(GitSubwayDiffProvider.scheme, diffProvider)
+  );
+
   // Command: Open Subway View in Editor Tab
   const openCmd = vscode.commands.registerCommand('gitsubway.open', () => {
     openSubwayPanel(context);
   });
 
-  // Command: Refresh Transit Graph across all webviews
+  // Command: Refresh Transit Graph across all webviews & sidebar tree
   const refreshCmd = vscode.commands.registerCommand('gitsubway.refresh', () => {
-    refreshGraph();
+    treeProvider?.refresh();
+    void refreshGraph();
   });
 
-  // Command: Checkout Station Commit (interactive QuickPick if no hash provided)
-  const checkoutCmd = vscode.commands.registerCommand('gitsubway.checkout', async (hash?: string) => {
+  // Command: Checkout Station Commit or Branch
+  const checkoutCmd = vscode.commands.registerCommand('gitsubway.checkout', async (arg?: unknown) => {
     const repoPath = await getRepoPath();
     if (!repoPath) {
       vscode.window.showErrorMessage('GitSubway: No Git repository found.');
       return;
     }
 
-    let targetHash = hash;
+    let targetHash = extractRefArg(arg);
     if (!targetHash) {
       targetHash = await pickCommit(repoPath, 'Select a commit or branch to checkout');
       if (!targetHash) return;
@@ -145,15 +395,15 @@ export function activate(context: vscode.ExtensionContext): void {
     await runSCMAction(async (client) => client.checkout(targetHash!), `Checkout ${targetHash.slice(0, 8)}`);
   });
 
-  // Command: Create Branch at Station (interactive QuickPick if no hash provided)
-  const createBranchCmd = vscode.commands.registerCommand('gitsubway.createBranch', async (hash?: string) => {
+  // Command: Create Branch at Station
+  const createBranchCmd = vscode.commands.registerCommand('gitsubway.createBranch', async (arg?: unknown) => {
     const repoPath = await getRepoPath();
     if (!repoPath) {
       vscode.window.showErrorMessage('GitSubway: No Git repository found.');
       return;
     }
 
-    let targetHash = hash;
+    let targetHash = extractRefArg(arg);
     if (!targetHash) {
       targetHash = await pickCommit(repoPath, 'Select a commit to branch from (or Esc for HEAD)');
       if (!targetHash) targetHash = 'HEAD';
@@ -170,21 +420,21 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   });
 
-  // Command: Reset to Station Commit (interactive QuickPick if no hash provided)
-  const resetCmd = vscode.commands.registerCommand('gitsubway.reset', async (hash?: string, mode?: 'soft' | 'hard') => {
+  // Command: Reset to Station Commit
+  const resetCmd = vscode.commands.registerCommand('gitsubway.reset', async (arg?: unknown, mode?: 'soft' | 'hard') => {
     const repoPath = await getRepoPath();
     if (!repoPath) {
       vscode.window.showErrorMessage('GitSubway: No Git repository found.');
       return;
     }
 
-    let targetHash = hash;
+    let targetHash = extractRefArg(arg);
     if (!targetHash) {
       targetHash = await pickCommit(repoPath, 'Select a commit to reset current branch to');
       if (!targetHash) return;
     }
 
-    let m = mode;
+    let m = typeof mode === 'string' ? mode : undefined;
     if (!m) {
       const modePick = await vscode.window.showQuickPick([
         { label: '↩ Soft Reset', description: 'Keep all working files and staged changes intact', mode: 'soft' as const },
@@ -205,16 +455,16 @@ export function activate(context: vscode.ExtensionContext): void {
     await runSCMAction(async (client) => client.reset(targetHash!, m!), `Reset --${m} to ${targetHash.slice(0, 8)}`);
   });
 
-  // Command: View Diff with Parent (interactive QuickPick if no hash provided)
-  const diffCmd = vscode.commands.registerCommand('gitsubway.diff', async (hash?: string, parentHash?: string) => {
+  // Command: View Diff with Parent
+  const diffCmd = vscode.commands.registerCommand('gitsubway.diff', async (arg1?: unknown, arg2?: unknown) => {
     const repoPath = await getRepoPath();
     if (!repoPath) {
       vscode.window.showErrorMessage('GitSubway: No Git repository found.');
       return;
     }
 
-    let targetHash = hash;
-    let targetParent = parentHash;
+    let targetHash = extractRefArg(arg1);
+    let targetParent = extractParentArg(arg1, arg2);
 
     if (!targetHash) {
       targetHash = await pickCommit(repoPath, 'Select a commit to view diff');
@@ -249,7 +499,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // Start background watcher if repository exists
-  ensureGitWatcher();
+  void ensureGitWatcher();
 }
 
 export function deactivate(): void {
@@ -263,7 +513,7 @@ export function deactivate(): void {
 function openSubwayPanel(context: vscode.ExtensionContext): void {
   if (panel) {
     panel.reveal(vscode.ViewColumn.One);
-    refreshGraph();
+    void refreshGraph(panel.webview);
     return;
   }
 
@@ -274,13 +524,17 @@ function openSubwayPanel(context: vscode.ExtensionContext): void {
     {
       enableScripts: true,
       retainContextWhenHidden: true,
-      localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'dist')]
+      localResourceRoots: [
+        extensionUri,
+        vscode.Uri.joinPath(extensionUri, 'dist'),
+        vscode.Uri.joinPath(extensionUri, 'resources')
+      ]
     }
   );
 
   panel.iconPath = vscode.Uri.joinPath(extensionUri, 'resources', 'subway-icon.svg');
-  panel.webview.html = buildWebviewHtml(panel.webview);
   activeWebviews.add(panel.webview);
+  panel.webview.html = buildWebviewHtml(panel.webview);
 
   panel.webview.onDidReceiveMessage(
     async (msg) => {
@@ -297,8 +551,15 @@ function openSubwayPanel(context: vscode.ExtensionContext): void {
     panel = undefined;
   }, undefined, context.subscriptions);
 
-  ensureGitWatcher();
-  refreshGraph();
+  void ensureGitWatcher();
+  if (lastGraphPayload) {
+    try {
+      panel.webview.postMessage(lastGraphPayload);
+    } catch {
+      // ignore
+    }
+  }
+  void refreshGraph(panel.webview);
 }
 
 function buildWebviewHtml(webview: vscode.Webview): string {
@@ -313,11 +574,24 @@ function buildWebviewHtml(webview: vscode.Webview): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}' 'unsafe-inline'; img-src data: ${webview.cspSource};">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' ${webview.cspSource}; script-src 'nonce-${nonce}' 'unsafe-inline' ${webview.cspSource}; img-src data: ${webview.cspSource};">
   <title>GitSubway</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+    #app {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 3px; }
@@ -336,22 +610,30 @@ function buildWebviewHtml(webview: vscode.Webview): string {
 
 // ─── Graph Loading & Broadcasting ─────────────────────────────────────────────
 
-async function refreshGraph(): Promise<void> {
-  if (activeWebviews.size === 0) return;
-
+async function refreshGraph(targetWebview?: vscode.Webview): Promise<void> {
+  treeProvider?.refresh();
   const repoPath = await getRepoPath();
   if (!repoPath) {
-    postToAllWebviews({
+    const payload = {
       command: 'loadGraph',
       data: { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 },
       isDegraded: false,
       warning: 'No Git repository found in workspace.',
       emptyState: 'no-repo'
-    });
+    };
+    lastGraphPayload = payload;
+    if (targetWebview) {
+      try { targetWebview.postMessage(payload); } catch {}
+    }
+    postToAllWebviews(payload);
     return;
   }
 
-  postToAllWebviews({ command: 'loading' });
+  const loadingPayload = { command: 'loading' };
+  if (targetWebview) {
+    try { targetWebview.postMessage(loadingPayload); } catch {}
+  }
+  postToAllWebviews(loadingPayload);
 
   try {
     const cfg = vscode.workspace.getConfiguration('gitsubway');
@@ -361,24 +643,34 @@ async function refreshGraph(): Promise<void> {
     const result = await client.getCommits({ maxCommits, suppressErrors: true });
 
     if (result.error) {
-      postToAllWebviews({
+      const payload = {
         command: 'loadGraph',
         data: { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 },
         isDegraded: false,
         warning: result.error.message,
         emptyState: result.error.type === 'NOT_A_GIT_REPOSITORY' ? 'no-repo' : 'empty-repo'
-      });
+      };
+      lastGraphPayload = payload;
+      if (targetWebview) {
+        try { targetWebview.postMessage(payload); } catch {}
+      }
+      postToAllWebviews(payload);
       return;
     }
 
     if (result.commits.length === 0) {
-      postToAllWebviews({
+      const payload = {
         command: 'loadGraph',
         data: { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 },
         isDegraded: false,
         warning: 'The Git repository has no commits yet.',
         emptyState: 'empty-repo'
-      });
+      };
+      lastGraphPayload = payload;
+      if (targetWebview) {
+        try { targetWebview.postMessage(payload); } catch {}
+      }
+      postToAllWebviews(payload);
       return;
     }
 
@@ -386,7 +678,7 @@ async function refreshGraph(): Promise<void> {
     const headBranch = await getHeadBranch(repoPath);
     const aheadBehind = await getAheadBehind(repoPath, headBranch);
 
-    postToAllWebviews({
+    const payload = {
       command: 'loadGraph',
       data: graphData,
       isDegraded: result.isDegraded,
@@ -394,25 +686,36 @@ async function refreshGraph(): Promise<void> {
       headBranch,
       aheadBehind,
       emptyState: null
-    });
+    };
+    lastGraphPayload = payload;
+    if (targetWebview) {
+      try { targetWebview.postMessage(payload); } catch {}
+    }
+    postToAllWebviews(payload);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    postToAllWebviews({
+    const payload = {
       command: 'loadGraph',
       data: { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 },
       isDegraded: false,
       warning: `Failed to load repository: ${msg}`,
       emptyState: 'error'
-    });
+    };
+    lastGraphPayload = payload;
+    if (targetWebview) {
+      try { targetWebview.postMessage(payload); } catch {}
+    }
+    postToAllWebviews(payload);
   }
 }
 
 function postToAllWebviews(message: Record<string, unknown>): void {
+  lastGraphPayload = message;
   for (const wv of activeWebviews) {
     try {
       wv.postMessage(message);
     } catch {
-      activeWebviews.delete(wv);
+      // Do not delete on transient error
     }
   }
 }
@@ -428,7 +731,11 @@ async function handleWebviewMessage(
 
   switch (msg['command']) {
     case 'ready':
-      await refreshGraph();
+      activeWebviews.add(senderWebview);
+      if (lastGraphPayload) {
+        try { senderWebview.postMessage(lastGraphPayload); } catch {}
+      }
+      await refreshGraph(senderWebview);
       break;
 
     case 'refresh':
@@ -441,6 +748,10 @@ async function handleWebviewMessage(
 
     case 'initRepo':
       await initGitRepository();
+      break;
+
+    case 'error':
+      console.error('[GitSubway Webview Error]', msg['message'], msg['filename'], msg['lineno']);
       break;
 
     case 'checkout': {
@@ -564,7 +875,6 @@ async function showCommitDiff(hash: string, parentHash: string | undefined, repo
 
   try {
     if (parentHash) {
-      // Use VS Code side-by-side diff with our registered content provider
       const parentUri = vscode.Uri.parse(`${GitSubwayDiffProvider.scheme}://commit/${parentHash}.diff`);
       const childUri = vscode.Uri.parse(`${GitSubwayDiffProvider.scheme}://commit/${hash}.diff`);
       const title = `${parentHash.slice(0, 7)} ↔ ${hash.slice(0, 7)}`;
@@ -577,7 +887,6 @@ async function showCommitDiff(hash: string, parentHash: string | undefined, repo
       }
     }
 
-    // Open complete unified diff document in editor
     const diff = await client.getCommitDiff(hash, parentHash);
     const doc = await vscode.workspace.openTextDocument({
       content: diff || `# Commit ${hash}\n# No file differences found.`,
@@ -599,13 +908,13 @@ async function initGitRepository(): Promise<void> {
     return;
   }
 
-  const targetPath = folders[0].uri.fsPath;
+  const targetPath = folders[0]!.uri.fsPath;
   const client = makeClient(targetPath);
   const result = await client.init('feat: initial commit');
 
   if (result.success) {
     vscode.window.showInformationMessage(`GitSubway: Initialized Git repository at ${targetPath}.`);
-    ensureGitWatcher();
+    void ensureGitWatcher();
     await refreshGraph();
   } else {
     vscode.window.showErrorMessage(`GitSubway: Failed to initialize Git repository: ${result.error}`);
@@ -641,12 +950,17 @@ export async function getRepoPath(): Promise<string | undefined> {
   const folders = vscode.workspace.workspaceFolders;
   if (!folders || folders.length === 0) return undefined;
 
-  // Try git rev-parse --show-toplevel on each folder to resolve root properly
+  // Fast path: check .git folder presence synchronously first (0.01ms)
+  for (const folder of folders) {
+    const gitDir = path.join(folder.uri.fsPath, '.git');
+    if (fs.existsSync(gitDir)) {
+      return folder.uri.fsPath;
+    }
+  }
+
+  // Fallback: git rev-parse --show-toplevel for nested subfolder workspaces
   for (const folder of folders) {
     try {
-      const { execFile } = await import('node:child_process');
-      const { promisify } = await import('node:util');
-      const execFileAsync = promisify(execFile);
       const { stdout } = await execFileAsync('git', ['rev-parse', '--show-toplevel'], {
         cwd: folder.uri.fsPath,
         windowsHide: true
@@ -657,14 +971,6 @@ export async function getRepoPath(): Promise<string | undefined> {
       }
     } catch {
       // Not a git repository in this folder
-    }
-  }
-
-  // Fallback: check .git folder presence
-  for (const folder of folders) {
-    const gitDir = path.join(folder.uri.fsPath, '.git');
-    if (fs.existsSync(gitDir)) {
-      return folder.uri.fsPath;
     }
   }
 
@@ -686,7 +992,7 @@ async function ensureGitWatcher(): Promise<void> {
 
   if (autoRefresh && !gitWatcher) {
     gitWatcher = new GitWatcher(repoPath, () => {
-      refreshGraph();
+      void refreshGraph();
     });
     gitWatcher.start();
   }
@@ -713,9 +1019,6 @@ async function runSCMAction(
 
 async function getHeadBranch(repoPath: string): Promise<string> {
   try {
-    const { execFile } = await import('node:child_process');
-    const { promisify } = await import('node:util');
-    const execFileAsync = promisify(execFile);
     const { stdout } = await execFileAsync('git', ['symbolic-ref', '--short', 'HEAD'], {
       cwd: repoPath, windowsHide: true
     });
@@ -727,15 +1030,12 @@ async function getHeadBranch(repoPath: string): Promise<string> {
 
 async function getAheadBehind(repoPath: string, branch: string): Promise<string> {
   try {
-    const { execFile } = await import('node:child_process');
-    const { promisify } = await import('node:util');
-    const execFileAsync = promisify(execFile);
     const { stdout } = await execFileAsync(
       'git', ['rev-list', '--left-right', '--count', `${branch}...origin/${branch}`],
       { cwd: repoPath, windowsHide: true }
     );
     const [ahead, behind] = stdout.trim().split('\t').map(Number);
-    if (isNaN(ahead) || isNaN(behind)) return '';
+    if (ahead === undefined || behind === undefined || isNaN(ahead) || isNaN(behind)) return '';
     const parts: string[] = [];
     if (ahead > 0) parts.push(`↑${ahead}`);
     if (behind > 0) parts.push(`↓${behind}`);
