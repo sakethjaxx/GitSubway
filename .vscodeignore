@@ -1,0 +1,13 @@
+.agents/**
+tests/**
+preview/**
+src/**
+**/*.map
+tsconfig*.json
+esbuild.config.mjs
+*.md
+!README.md
+*.txt
+!LICENSE*
+.gitignore
+**/*.ts

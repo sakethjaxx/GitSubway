@@ -1,4 +1,5 @@
 node_modules/
-dist/*.map
+dist/
 *.vsix
 .vscode-test/
+.agents/
