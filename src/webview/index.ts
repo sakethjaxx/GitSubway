@@ -208,8 +208,8 @@ function init(): void {
 }
 
 function buildDOM(): void {
-  document.body.innerHTML = '';
-  document.body.style.cssText = 'margin:0;padding:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);overflow:hidden;';
+  document.documentElement.style.cssText = 'width:100%;height:100%;margin:0;padding:0;overflow:hidden;';
+  document.body.style.cssText = 'width:100%;height:100%;margin:0;padding:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);overflow:hidden;';
 
   // ── Transit HUD ────────────────────────────────────────────────────────────
   const hud = el('div', 'hud', {
@@ -376,10 +376,18 @@ function buildDOM(): void {
 
   // ── Root Assembly ──────────────────────────────────────────────────────────
   const root = el('div', 'root', {
-    style: 'display:flex;flex-direction:column;height:100vh;overflow:hidden;'
+    style: 'display:flex;flex-direction:column;width:100%;height:100%;overflow:hidden;'
   });
   append(root, hud, toolbar, warningBanner, journeyPanel, mainArea);
-  document.body.appendChild(root);
+  
+  const appContainer = document.getElementById('app');
+  if (appContainer) {
+    appContainer.innerHTML = '';
+    appContainer.style.cssText = 'width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;';
+    appContainer.appendChild(root);
+  } else {
+    document.body.appendChild(root);
+  }
 }
 
 function bindEvents(): void {
@@ -387,6 +395,9 @@ function bindEvents(): void {
   document.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', () => {
     if (graphData && !currentEmptyState) renderGraph();
+  });
+  window.addEventListener('error', (e) => {
+    postToHost({ command: 'error', message: e.message, filename: e.filename, lineno: e.lineno });
   });
 }
 

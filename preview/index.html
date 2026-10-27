@@ -72,6 +72,7 @@
 <!-- Preview dataset controls (not present in extension mode) -->
 <div id="preview-controls">
   <label>🚇 Preview:</label>
+  <button onclick="loadDataset('thisRepo')" style="background:#22C55E22;border:1px solid #22C55E;color:#22C55E;font-weight:600;">🚇 GitSubway Repo</button>
   <button onclick="loadDataset('simple')">Simple Linear</button>
   <button onclick="loadDataset('feature')">Feature Branches</button>
   <button onclick="loadDataset('complex')">Complex DAG</button>
@@ -177,6 +178,130 @@ function buildDataset(spec) {
 }
 
 const DATASETS = {
+  thisRepo: () => {
+    const commits = [
+      {
+        hash: 'a3eab00abe7030305ee79dac24ea3d949597592b',
+        shortHash: 'a3eab00',
+        parentHashes: ['350478cb0f82afecad3225580ca8b1b1088bfb95'],
+        authorName: 'Saketh jaggaiahgari',
+        relativeDate: 'just now',
+        refs: ['HEAD -> master'],
+        subject: 'chore: project configuration and ignore rules',
+        row: 0,
+        lane: 0,
+        color: TRACK_COLORS[0],
+        stationType: 'branch_tip',
+        tracks: [{
+          childHash: 'a3eab00',
+          parentHash: '350478c',
+          fromLane: 0, fromRow: 0,
+          toLane: 0, toRow: 1,
+          pathData: makePath(0, 0, 1, 0),
+          color: TRACK_COLORS[0],
+          isStash: false
+        }]
+      },
+      {
+        hash: '350478cb0f82afecad3225580ca8b1b1088bfb95',
+        shortHash: '350478c',
+        parentHashes: ['3c82938288ab123af26dd8b5ffc871131b26bdf3', '608db4f1df080f443464789c2d9d268c5cfbe486'],
+        authorName: 'Saketh jaggaiahgari',
+        relativeDate: '2 days ago',
+        refs: [],
+        subject: 'merge: docs/metro-transit into master',
+        row: 1,
+        lane: 0,
+        color: TRACK_COLORS[0],
+        stationType: 'merge',
+        tracks: [
+          {
+            childHash: '350478c',
+            parentHash: '3c82938',
+            fromLane: 0, fromRow: 1,
+            toLane: 0, toRow: 3,
+            pathData: makePath(1, 0, 3, 0),
+            color: TRACK_COLORS[0],
+            isStash: false
+          },
+          {
+            childHash: '350478c',
+            parentHash: '608db4f',
+            fromLane: 0, fromRow: 1,
+            toLane: 1, toRow: 2,
+            pathData: makePath(1, 0, 2, 1),
+            color: TRACK_COLORS[1],
+            isStash: false
+          }
+        ]
+      },
+      {
+        hash: '608db4f1df080f443464789c2d9d268c5cfbe486',
+        shortHash: '608db4f',
+        parentHashes: ['ffee9dd01369a2b529e7fa37ad9e72405647381d'],
+        authorName: 'Saketh jaggaiahgari',
+        relativeDate: '2 days ago',
+        refs: ['docs/metro-transit'],
+        subject: 'docs: metropolitan line topology guide',
+        row: 2,
+        lane: 1,
+        color: TRACK_COLORS[1],
+        stationType: 'branch_tip',
+        tracks: [{
+          childHash: '608db4f',
+          parentHash: 'ffee9dd',
+          fromLane: 1, fromRow: 2,
+          toLane: 0, toRow: 4,
+          pathData: makePath(2, 1, 4, 0),
+          color: TRACK_COLORS[1],
+          isStash: false
+        }]
+      },
+      {
+        hash: '3c82938288ab123af26dd8b5ffc871131b26bdf3',
+        shortHash: '3c82938',
+        parentHashes: ['ffee9dd01369a2b529e7fa37ad9e72405647381d'],
+        authorName: 'Saketh jaggaiahgari',
+        relativeDate: '2 days ago',
+        refs: ['feat/metro-audio'],
+        subject: 'feat(audio): Web Audio transit chime synthesizer',
+        row: 3,
+        lane: 0,
+        color: TRACK_COLORS[0],
+        stationType: 'normal',
+        tracks: [{
+          childHash: '3c82938',
+          parentHash: 'ffee9dd',
+          fromLane: 0, fromRow: 3,
+          toLane: 0, toRow: 4,
+          pathData: makePath(3, 0, 4, 0),
+          color: TRACK_COLORS[0],
+          isStash: false
+        }]
+      },
+      {
+        hash: 'ffee9dd01369a2b529e7fa37ad9e72405647381d',
+        shortHash: 'ffee9dd',
+        parentHashes: [],
+        authorName: 'Saketh jaggaiahgari',
+        relativeDate: '2 days ago',
+        refs: [],
+        subject: 'feat(core): GitSubway 1.0.0 metropolitan git visualizer',
+        row: 4,
+        lane: 0,
+        color: TRACK_COLORS[0],
+        stationType: 'normal',
+        tracks: []
+      }
+    ];
+    return {
+      commits,
+      svgWidth: 80,
+      svgHeight: commits.length * ROW_H,
+      totalRows: commits.length
+    };
+  },
+
   simple: () => buildDataset([
     { lane: 0, parents: [], refs: ['HEAD -> main', 'origin/main'] },
     { lane: 0, parents: [1] },
@@ -243,7 +368,7 @@ function loadDataset(name) {
 
 // Auto-load on boot
 window.addEventListener('load', () => {
-  setTimeout(() => loadDataset('complex'), 100);
+  setTimeout(() => loadDataset('thisRepo'), 100);
 });
 </script>
 </body>
