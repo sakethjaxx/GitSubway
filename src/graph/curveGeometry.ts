@@ -19,33 +19,38 @@
 
 export const ROW_HEIGHT = 40;    // px: vertical spacing per commit row
 export const LANE_WIDTH = 24;    // px: horizontal column separation
+export interface LayoutOptions { rowHeight: number; laneWidth: number }
+export const DEFAULT_LAYOUT: LayoutOptions = { rowHeight: ROW_HEIGHT, laneWidth: LANE_WIDTH };
 export const STATION_R = 5;      // px: station circle radius
 export const TRACK_WEIGHT = 2.5; // px: stroke width
 
-/** Design token color palette (from PRD §5.1) */
+/**
+ * Lane palette. Muted mid-tones that hold 3:1 against both white and zinc-950 surfaces.
+ * Deliberately excludes purple, cyan and neon hues; the brand accent is not a lane color.
+ */
 export const TRACK_COLORS: readonly string[] = [
-  '#38BDF8', // index 0: Trunk/Primary  (sky blue)
-  '#A855F7', // index 1: Feature 1      (purple)
-  '#22C55E', // index 2: Feature 2      (green)
-  '#F59E0B', // index 3: Hotfix         (amber)
-  '#EC4899', // index 4: Staging        (pink)
-  '#06B6D4', // index 5: Release        (cyan)
+  '#5B8DD6', // index 0: Trunk/Primary  (blue)
+  '#4DA375', // index 1: Feature 1      (green)
+  '#D0963A', // index 2: Feature 2      (amber)
+  '#D9645F', // index 3: Hotfix         (red)
+  '#C47A4E', // index 4: Staging        (clay)
+  '#8A97A8', // index 5: Release        (slate)
 ] as const;
 
 /**
  * Converts a lane index (0-based) to a pixel x-coordinate for the station center.
  * Offset by station radius so the leftmost lane is not clipped at x=0.
  */
-export function laneToX(lane: number): number {
-  return STATION_R + lane * LANE_WIDTH;
+export function laneToX(lane: number, layout = DEFAULT_LAYOUT): number {
+  return STATION_R + lane * layout.laneWidth;
 }
 
 /**
  * Converts a row index (0-based, 0 = newest) to a pixel y-coordinate for the station center.
  * Offset by half row-height to center the station within its row.
  */
-export function rowToY(row: number): number {
-  return Math.round(ROW_HEIGHT / 2) + row * ROW_HEIGHT;
+export function rowToY(row: number, layout = DEFAULT_LAYOUT): number {
+  return Math.round(layout.rowHeight / 2) + row * layout.rowHeight;
 }
 
 /**
@@ -71,12 +76,14 @@ export function computeTrackPath(
   childRow: number,
   childLane: number,
   parentRow: number,
-  parentLane: number
+  parentLane: number,
+  layout = DEFAULT_LAYOUT,
+  center = (row: number) => rowToY(row, layout)
 ): string {
-  const x1 = laneToX(childLane);
-  const y1 = rowToY(childRow);
-  const x2 = laneToX(parentLane);
-  const y2 = rowToY(parentRow);
+  const x1 = laneToX(childLane, layout);
+  const y1 = center(childRow);
+  const x2 = laneToX(parentLane, layout);
+  const y2 = center(parentRow);
 
   if (x1 === x2) {
     // Straight vertical track
@@ -105,14 +112,16 @@ export function computeTrackPath(
 export function computeStashLoopPath(
   baseRow: number,
   baseLane: number,
-  stashLane: number
+  stashLane: number,
+  layout = DEFAULT_LAYOUT,
+  center = (row: number) => rowToY(row, layout)
 ): string {
-  const bx = laneToX(baseLane);
-  const by = rowToY(baseRow);
-  const sx = laneToX(stashLane);
+  const bx = laneToX(baseLane, layout);
+  const by = center(baseRow);
+  const sx = laneToX(stashLane, layout);
 
   // A small arc going half a row above then rejoining
-  const halfRow = ROW_HEIGHT / 2;
+  const halfRow = layout.rowHeight / 2;
   const midY = by - halfRow;
 
   return (
@@ -125,10 +134,10 @@ export function computeStashLoopPath(
 /**
  * Total SVG canvas dimensions for a given number of rows and max lane.
  */
-export function canvasDimensions(totalRows: number, maxLane: number): { width: number; height: number } {
+export function canvasDimensions(totalRows: number, maxLane: number, layout = DEFAULT_LAYOUT): { width: number; height: number } {
   return {
-    width: laneToX(maxLane) + STATION_R + LANE_WIDTH,
-    height: totalRows * ROW_HEIGHT
+    width: laneToX(maxLane, layout) + STATION_R + layout.laneWidth,
+    height: totalRows * layout.rowHeight
   };
 }
 

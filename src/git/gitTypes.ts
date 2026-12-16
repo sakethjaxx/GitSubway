@@ -34,6 +34,7 @@ export interface GitFetchResult {
 }
 
 export interface GitLogOptions {
+  skip?: number;
   maxCommits?: number;
   gitPath?: string;
   maxBuffer?: number;

@@ -1,6 +1,6 @@
 import type { RawCommit } from '../git/gitTypes';
 
-export type StationType = 'normal' | 'merge' | 'branch_tip' | 'stash';
+export type StationType = 'normal' | 'merge' | 'branch_tip' | 'stash' | 'working_tree';
 
 export interface SubwayTrack {
   childHash: string;

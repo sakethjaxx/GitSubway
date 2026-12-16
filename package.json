@@ -2,18 +2,10 @@
   "name": "gitsubway",
   "displayName": "GitSubway",
   "description": "Ultra-fast, zero-dependency Git commit graph visualizer styled as a metropolitan transit map.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "publisher": "gitsubway",
   "author": "GitSubway Team",
   "license": "MIT",
-  "homepage": "https://github.com/gitsubway/gitsubway#readme",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/gitsubway/gitsubway.git"
-  },
-  "bugs": {
-    "url": "https://github.com/gitsubway/gitsubway/issues"
-  },
   "icon": "resources/icon.png",
   "engines": {
     "vscode": "^1.85.0"
@@ -36,11 +28,9 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onStartupFinished",
     "onCommand:gitsubway.open",
     "onCommand:gitsubway.refresh",
-    "onView:gitsubway.stations",
-    "onView:gitsubway.view"
+    "onView:gitsubway.stations"
   ],
   "contributes": {
     "viewsContainers": {
@@ -57,11 +47,6 @@
         {
           "id": "gitsubway.stations",
           "name": "Stations & Controls"
-        },
-        {
-          "id": "gitsubway.view",
-          "name": "Transit Map",
-          "type": "webview"
         }
       ]
     },
@@ -101,18 +86,58 @@
         "title": "View Diff with Parent",
         "category": "GitSubway",
         "icon": "$(diff)"
+      },
+      {
+        "command": "gitsubway.fetch",
+        "title": "Fetch",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.pull",
+        "title": "Pull",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.push",
+        "title": "Push",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.cherryPick",
+        "title": "Cherry-Pick",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.revert",
+        "title": "Revert",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.merge",
+        "title": "Merge into HEAD",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.createTag",
+        "title": "Create Tag",
+        "category": "GitSubway"
+      },
+      {
+        "command": "gitsubway.selectRepo",
+        "title": "Select Repository",
+        "category": "GitSubway"
       }
     ],
     "menus": {
       "view/title": [
         {
           "command": "gitsubway.refresh",
-          "when": "view == gitsubway.view || view == gitsubway.stations",
+          "when": "view == gitsubway.stations",
           "group": "navigation@1"
         },
         {
           "command": "gitsubway.open",
-          "when": "view == gitsubway.view || view == gitsubway.stations",
+          "when": "view == gitsubway.stations",
           "group": "navigation@2"
         }
       ],
@@ -131,6 +156,26 @@
           "command": "gitsubway.createBranch",
           "when": "view == gitsubway.stations && viewItem == station",
           "group": "inline@3"
+        },
+        {
+          "command": "gitsubway.cherryPick",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "git"
+        },
+        {
+          "command": "gitsubway.revert",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "git"
+        },
+        {
+          "command": "gitsubway.merge",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "git"
+        },
+        {
+          "command": "gitsubway.createTag",
+          "when": "view == gitsubway.stations && viewItem == station",
+          "group": "git"
         }
       ],
       "commandPalette": [
@@ -162,7 +207,7 @@
           "default": 1000,
           "minimum": 50,
           "maximum": 10000,
-          "description": "Maximum number of commits to fetch and render."
+          "description": "Initial number of commits to load. Scroll to the bottom to fetch another 500."
         },
         "gitsubway.autoRefresh": {
           "type": "boolean",
@@ -203,7 +248,8 @@
     "check": "tsc --noEmit",
     "pretest": "npm run check && npm run build:prod",
     "test": "tsx --test \"tests/unit/**/*.test.ts\"",
+    "test:e2e": "npm run build:prod && node tests/e2e/run.cjs",
     "preview": "node preview/server.mjs",
-    "package": "npm run build:prod && vsce package --no-dependencies"
+    "package": "npm run build:prod && vsce package --no-dependencies --allow-missing-repository --no-rewrite-relative-links --readme-path dist/README.md"
   }
 }

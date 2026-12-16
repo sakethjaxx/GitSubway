@@ -238,6 +238,15 @@ async function main() {
 
     // Run automated size auditor and enforce budget threshold
     auditBundleSizes();
+
+    // The local VSIX ships without the source checkout's screenshots and contributor guide.
+    if (isProd) {
+      const readme = fs.readFileSync(path.join(PROJECT_ROOT, 'README.md'), 'utf8')
+        .replace(/^!\[.*?\]\(docs\/.*?\)\r?\n\r?\n/gm, '')
+        .replace('[CONTRIBUTING.md](CONTRIBUTING.md)', 'CONTRIBUTING.md in the source checkout')
+        .replace('[MIT license](LICENSE)', 'MIT license');
+      fs.writeFileSync(path.join(DIST_DIR, 'README.md'), readme);
+    }
   }
 }
 

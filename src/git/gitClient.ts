@@ -140,7 +140,8 @@ export async function fetchGitLog(
   const maxBuffer = options?.maxBuffer ?? DEFAULT_MAX_BUFFER;
   const fallbackLimit = options?.fallbackLimit ?? DEFAULT_FALLBACK_LIMIT;
 
-  const args = [...GIT_LOG_BASE_ARGS];
+  const offset = options?.skip ? ['--skip=' + options.skip] : [];
+  const args = [...GIT_LOG_BASE_ARGS, ...offset];
   if (options?.maxCommits !== undefined && options.maxCommits > 0) {
     args.push('-n', String(options.maxCommits));
   }
@@ -173,7 +174,7 @@ export async function fetchGitLog(
     // 1. Buffer Safety Trap & Auto-Fallback to -n 1000
     if (isMaxBufferError(error)) {
       try {
-        const fallbackArgs = [...GIT_LOG_BASE_ARGS, '-n', String(fallbackLimit)];
+        const fallbackArgs = [...GIT_LOG_BASE_ARGS, ...offset, '-n', String(fallbackLimit)];
         const { stdout: fallbackStdout } = await runner(gitPath, fallbackArgs, execOptions);
         const commits = parser(fallbackStdout);
 
@@ -327,6 +328,46 @@ export class GitClient {
     }
   }
 
+  private async output(args: string[]): Promise<string> {
+    const { stdout } = await (this.runner ?? defaultExecFileRunner)(this.gitPath, args, {
+      cwd: this.repoPath, maxBuffer: this.maxBuffer, windowsHide: true
+    });
+    return stdout;
+  }
+
+  async getWorkingTreeStatus() {
+    const data = await this.output(['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall']);
+    const files = data.split('\0');
+    let staged = 0, modified = 0, untracked = 0;
+    for (let i = 0; i < files.length; i++) {
+      const entry = files[i];
+      if (!entry) continue;
+      if (entry.startsWith('??')) { untracked++; continue; }
+      if (entry[0] !== ' ') staged++;
+      if (entry[1] !== ' ') modified++;
+      if (/[RC]/.test(entry.slice(0, 2))) i++;
+    }
+    return { staged, modified, untracked };
+  }
+
+  async workingTreeStation(): Promise<RawCommit | undefined> {
+    const { staged, modified, untracked } = await this.getWorkingTreeStatus();
+    if (!staged && !modified && !untracked) return;
+    const head = (await this.output(['rev-parse', '--verify', 'HEAD']).catch(() => '')).trim();
+    return {
+      hash: 'WORKING_TREE', shortHash: 'WIP', parentHashes: head ? [head] : [],
+      subject: 'Uncommitted Changes', refs: [], relativeDate: 'now',
+      authorName: `${staged} staged · ${modified} modified · ${untracked} untracked`
+    };
+  }
+
+  async workingTreeDiff() {
+    const args = ['diff', '--no-ext-diff'];
+    const head = await this.output(['rev-parse', '--verify', 'HEAD']).catch(() => '');
+    if (head) return this.output([...args, 'HEAD']);
+    return (await this.output([...args, '--cached'])) + (await this.output(args));
+  }
+
   public getRepoPath(): string {
     return this.repoPath;
   }
@@ -341,6 +382,7 @@ export class GitClient {
       fallbackLimit: options?.fallbackLimit ?? this.fallbackLimit
     };
 
+    if (options?.skip) mergedOptions.skip = options.skip;
     const effectiveMaxCommits = options?.maxCommits ?? this.maxCommits;
     if (effectiveMaxCommits !== undefined) {
       mergedOptions.maxCommits = effectiveMaxCommits;
@@ -396,47 +438,34 @@ export class GitClient {
     return GitClient.verifyGitAvailable(this.gitPath, this.runner);
   }
 
-  // SCM Context Actions for Milestone M5
-  public async checkout(target: string): Promise<{ success: boolean; error?: string }> {
-    const runner = this.runner ?? defaultExecFileRunner;
+  private async run(args: string[], ...refs: string[]) {
+    if (refs.some(ref => !ref || ref.startsWith('-'))) return { success: false, error: 'Invalid Git reference' };
     try {
-      await runner(this.gitPath, ['checkout', target], {
-        cwd: this.repoPath,
-        windowsHide: true
-      });
+      await this.output([...args, ...refs]);
       return { success: true };
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      return { success: false, error: errorMsg };
+    } catch (err) {
+      return { success: false, error: String(err) };
     }
   }
 
-  public async createBranch(branchName: string, startPoint: string): Promise<{ success: boolean; error?: string }> {
-    const runner = this.runner ?? defaultExecFileRunner;
-    try {
-      await runner(this.gitPath, ['checkout', '-b', branchName, startPoint], {
-        cwd: this.repoPath,
-        windowsHide: true
-      });
-      return { success: true };
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      return { success: false, error: errorMsg };
-    }
+  fetch() { return this.run(['fetch']); }
+  pull() { return this.run(['pull', '--no-edit']); }
+  push() { return this.run(['push']); }
+  cherryPick(hash: string) { return this.run(['cherry-pick'], hash); }
+  revert(hash: string) { return this.run(['revert', '--no-edit'], hash); }
+  merge(ref: string) { return this.run(['merge', '--no-edit'], ref); }
+  createTag(name: string, hash: string) { return this.run(['tag'], name, hash); }
+  stashPop(ref: string) { return this.run(['stash', 'pop'], ref); }
+  stashDrop(ref: string) { return this.run(['stash', 'drop'], ref); }
+
+  checkout(target: string) { return this.run(['checkout'], target); }
+
+  createBranch(name: string, startPoint: string) {
+    return this.run(['checkout', '-b'], name, startPoint);
   }
 
-  public async reset(target: string, mode: 'soft' | 'hard'): Promise<{ success: boolean; error?: string }> {
-    const runner = this.runner ?? defaultExecFileRunner;
-    try {
-      await runner(this.gitPath, ['reset', `--${mode}`, target], {
-        cwd: this.repoPath,
-        windowsHide: true
-      });
-      return { success: true };
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      return { success: false, error: errorMsg };
-    }
+  reset(target: string, mode: 'soft' | 'hard') {
+    return this.run(['reset', '--' + mode], target);
   }
 
   public async init(initialCommitMessage?: string): Promise<{ success: boolean; error?: string }> {

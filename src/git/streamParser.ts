@@ -26,14 +26,14 @@ export const US = UNIT_SEPARATOR;
  * Standard Git log format string corresponding to the 7 logical commit fields:
  * 1. %h  - Short commit hash
  * 2. %H  - Full commit hash (40-char SHA)
- * 3. %p  - Parent hashes (space-separated)
+ * 3. %P  - Parent hashes (space-separated)
  * 4. %an - Author name
  * 5. %cr - Relative date
  * 6. %d  - Ref decorations
  * 7. %s  - Commit subject line
  * Terminated by %x1e (Record Separator)
  */
-export const GIT_LOG_FORMAT = '%h%x1f%H%x1f%p%x1f%an%x1f%cr%x1f%d%x1f%s%x1e';
+export const GIT_LOG_FORMAT = '%h%x1f%H%x1f%P%x1f%an%x1f%cr%x1f%d%x1f%s%x1e';
 
 /** Recommended git log arguments for full DAG extraction */
 export const GIT_LOG_ARGS: readonly string[] = [
