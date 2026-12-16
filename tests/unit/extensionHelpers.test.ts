@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { discoverWorkspaceRepos, parseDiffRef } from '../../src/repos';
@@ -24,7 +24,9 @@ test('workspace discovery, paging, status, HEAD parent and custom layout', async
   for (const subject of ['one', 'two']) {
     git('-c', 'user.name=Metro', '-c', 'user.email=m@example.test', 'commit', '--allow-empty', '-m', subject);
   }
-  assert.deepEqual(await discoverWorkspaceRepos([root, nested]), [nested]);
+  // VS Code passes c:\ where git reports C:\, and runners may use 8.3 names: one repo either way.
+  const asVsCode = root.replace(/^[A-Z]:/, d => d.toLowerCase());
+  assert.deepEqual(await discoverWorkspaceRepos([asVsCode, join(asVsCode, 'child')]), [realpathSync.native(nested)]);
   const client = new GitClient(nested);
   const [head] = (await client.getCommits({maxCommits: 1})).commits;
   const [parent] = (await client.getCommits({skip: 1, maxCommits: 1})).commits;
