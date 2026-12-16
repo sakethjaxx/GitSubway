@@ -3,80 +3,47 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GitSubway — Standalone Preview</title>
+  <title>GitSubway - Standalone Preview</title>
   <style>
+    /* Preview chrome only. The product UI styles itself (src/webview/styles.ts). */
     *, *::before, *::after { box-sizing: border-box; }
-    body {
-      margin: 0; padding: 0;
-      background: #1e1e2e;
-      color: #cdd6f4;
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      height: 100vh;
-      overflow: hidden;
-    }
-    /* VS Code CSS variable polyfills for standalone mode */
-    :root {
-      --vscode-editor-background: #1e1e2e;
-      --vscode-editor-foreground: #cdd6f4;
-      --vscode-font-family: 'Segoe UI', system-ui, sans-serif;
-      --vscode-titleBar-activeBackground: #181825;
-      --vscode-panel-border: #313244;
-      --vscode-sideBar-background: #181825;
-      --vscode-input-background: #1e1e2e;
-      --vscode-input-foreground: #cdd6f4;
-      --vscode-input-border: #45475a;
-      --vscode-list-activeSelectionBackground: #2a2d4a;
-      --vscode-list-hoverBackground: rgba(255,255,255,0.05);
-      --vscode-descriptionForeground: #6c7086;
-      --vscode-foreground: #cdd6f4;
-    }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 3px; }
-    button:hover { filter: brightness(1.15); }
-    button:active { filter: brightness(0.9); }
-    .meta-row:hover { background: rgba(255,255,255,0.05) !important; }
-
-    /* Preview toolbar */
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: #09090b; font: 12px/1.4 system-ui, sans-serif; }
+    body.vscode-light { background: #fff; }
     #preview-controls {
-      position: fixed;
-      top: 0; right: 0;
-      z-index: 9999;
-      display: flex;
-      gap: 6px;
-      padding: 6px 10px;
-      background: rgba(24,24,37,0.95);
-      border-bottom-left-radius: 8px;
-      border: 1px solid #313244;
-      border-top: none;
-      border-right: none;
+      display: flex; align-items: center; gap: 4px; flex-shrink: 0; padding: 4px 12px;
+      border-bottom: 1px solid #27272a; background: #111113; color: #85858f;
     }
+    body.vscode-light #preview-controls { background: #f4f4f5; border-color: #e4e4e7; color: #71717a; }
+    #preview-controls .spacer { flex: 1; }
     #preview-controls button {
-      padding: 4px 10px;
-      background: #38BDF822;
-      border: 1px solid #38BDF855;
-      border-radius: 4px;
-      color: #38BDF8;
-      font-size: 11px;
-      cursor: pointer;
+      height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: 4px;
+      background: transparent; color: inherit; font: inherit; cursor: pointer;
     }
-    #preview-controls label {
-      font-size: 11px;
-      color: #888;
-      align-self: center;
-    }
+    #preview-controls button:hover { background: rgba(127,127,127,.15); }
+    #preview-controls button:focus-visible { outline: 2px solid #3b6edc; }
+    #app { flex: 1; min-height: 0; }
   </style>
 </head>
 <body>
+<script>
+  // ?theme=light switches to the light token set, exactly as VS Code's body class would.
+  document.body.classList.add(new URLSearchParams(location.search).get('theme') === 'light' ? 'vscode-light' : 'vscode-dark');
+</script>
 
 <!-- Preview dataset controls (not present in extension mode) -->
 <div id="preview-controls">
-  <label>🚇 Preview:</label>
-  <button onclick="loadDataset('thisRepo')" style="background:#22C55E22;border:1px solid #22C55E;color:#22C55E;font-weight:600;">🚇 GitSubway Repo</button>
-  <button onclick="loadDataset('simple')">Simple Linear</button>
-  <button onclick="loadDataset('feature')">Feature Branches</button>
+  <span>Preview data</span>
+  <button onclick="loadDataset('thisRepo')">This repo</button>
+  <button onclick="loadDataset('simple')">Linear</button>
+  <button onclick="loadDataset('feature')">Feature branches</button>
   <button onclick="loadDataset('complex')">Complex DAG</button>
-  <button onclick="loadDataset('large')">Large (500 commits)</button>
+  <button onclick="loadDataset('large')">500 commits</button>
+  <span class="spacer"></span>
+  <button onclick="loadDataset('loading')">Loading</button>
+  <button onclick="loadDataset('noRepo')">No repository</button>
+  <button onclick="loadDataset('emptyRepo')">No commits</button>
+  <button onclick="loadDataset('error')">Error</button>
 </div>
 
 <div id="app"></div>
@@ -86,7 +53,7 @@
 // Simulates the VS Code extension host's postMessage API using mock datasets.
 // This allows visual testing in any browser without launching VS Code.
 
-const TRACK_COLORS = ['#38BDF8','#A855F7','#22C55E','#F59E0B','#EC4899','#06B6D4'];
+const TRACK_COLORS = ['#5B8DD6','#4DA375','#D0963A','#D9645F','#C47A4E','#8A97A8'];
 const ROW_H = 40;
 const LANE_W = 24;
 const STATION_R = 5;
@@ -103,18 +70,18 @@ function makePath(cr, cl, pr, pl) {
 }
 
 const sha = (n) => ('000000' + Math.abs(Math.sin(n)*1e7|0).toString(16)).slice(-7);
-const authors = ['Alice', 'Bob', 'Charlie', 'Diana', 'Eve'];
+const authors = ['Maya Patel', 'Tomás Herrera', 'Priya Raman', 'Daniel Okafor', 'Lena Vogel'];
 const subjects = [
-  'feat: add subway lane compositor',
-  'fix: bezier curve vertical exit',
-  'chore: update dependencies',
-  'refactor: virtualize station scroller',
-  'docs: update README with transit map guide',
-  'test: add lane allocator edge cases',
-  'perf: reduce SVG redraw on scroll',
-  'feat: implement journey planner BFS',
-  'fix: handle octopus merge topology',
-  'release: v1.0.0 production packaging'
+  'feat(search): persist saved filters per workspace',
+  'fix(billing): round invoice totals half-even',
+  'chore(deps): bump postgres driver to 8.13',
+  'refactor(auth): extract session store',
+  'docs: document rate limits for the public API',
+  'test(billing): cover proration across plan changes',
+  'perf(db): add composite index on events(org_id, created_at)',
+  'feat(auth): SAML single sign-on for enterprise orgs',
+  'fix(upload): handle multipart boundary split across chunks',
+  'Release 2.4.0'
 ];
 
 function makeCommit(hash, shortHash, parentHashes, row, lane, colorIdx, stationType, refs) {
@@ -193,8 +160,8 @@ const DATASETS = {
         color: TRACK_COLORS[0],
         stationType: 'branch_tip',
         tracks: [{
-          childHash: 'a3eab00',
-          parentHash: '350478c',
+          childHash: 'a3eab00abe7030305ee79dac24ea3d949597592b',
+          parentHash: '350478cb0f82afecad3225580ca8b1b1088bfb95',
           fromLane: 0, fromRow: 0,
           toLane: 0, toRow: 1,
           pathData: makePath(0, 0, 1, 0),
@@ -216,8 +183,8 @@ const DATASETS = {
         stationType: 'merge',
         tracks: [
           {
-            childHash: '350478c',
-            parentHash: '3c82938',
+            childHash: '350478cb0f82afecad3225580ca8b1b1088bfb95',
+            parentHash: '3c82938288ab123af26dd8b5ffc871131b26bdf3',
             fromLane: 0, fromRow: 1,
             toLane: 0, toRow: 3,
             pathData: makePath(1, 0, 3, 0),
@@ -225,8 +192,8 @@ const DATASETS = {
             isStash: false
           },
           {
-            childHash: '350478c',
-            parentHash: '608db4f',
+            childHash: '350478cb0f82afecad3225580ca8b1b1088bfb95',
+            parentHash: '608db4f1df080f443464789c2d9d268c5cfbe486',
             fromLane: 0, fromRow: 1,
             toLane: 1, toRow: 2,
             pathData: makePath(1, 0, 2, 1),
@@ -248,8 +215,8 @@ const DATASETS = {
         color: TRACK_COLORS[1],
         stationType: 'branch_tip',
         tracks: [{
-          childHash: '608db4f',
-          parentHash: 'ffee9dd',
+          childHash: '608db4f1df080f443464789c2d9d268c5cfbe486',
+          parentHash: 'ffee9dd01369a2b529e7fa37ad9e72405647381d',
           fromLane: 1, fromRow: 2,
           toLane: 0, toRow: 4,
           pathData: makePath(2, 1, 4, 0),
@@ -270,8 +237,8 @@ const DATASETS = {
         color: TRACK_COLORS[0],
         stationType: 'normal',
         tracks: [{
-          childHash: '3c82938',
-          parentHash: 'ffee9dd',
+          childHash: '3c82938288ab123af26dd8b5ffc871131b26bdf3',
+          parentHash: 'ffee9dd01369a2b529e7fa37ad9e72405647381d',
           fromLane: 0, fromRow: 3,
           toLane: 0, toRow: 4,
           pathData: makePath(3, 0, 4, 0),
@@ -352,18 +319,25 @@ const DATASETS = {
 };
 
 function loadDataset(name) {
+  const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
+  const empty = { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 };
+  if (name === 'loading') return post({ command: 'loading' });
+  if (name === 'noRepo') return post({ command: 'loadGraph', data: empty, isDegraded: false, emptyState: 'no-repo', warning: 'No Git repository found in workspace.' });
+  if (name === 'emptyRepo') return post({ command: 'loadGraph', data: empty, isDegraded: false, emptyState: 'empty-repo', warning: 'The Git repository has no commits yet.', headBranch: 'main' });
+  if (name === 'error') return post({ command: 'loadGraph', data: empty, isDegraded: false, emptyState: 'error', warning: 'git exited with code 128: fatal: bad object HEAD' });
   const data = DATASETS[name]();
-  // Simulate window.postMessage from extension host
-  window.dispatchEvent(new MessageEvent('message', {
-    data: {
-      command: 'loadGraph',
-      data,
-      isDegraded: name === 'large',
-      warning: name === 'large' ? 'Preview: rendering 500 mock commits.' : undefined,
-      headBranch: 'main',
-      aheadBehind: '↑2 ↓0'
-    }
-  }));
+  const repos = name === 'feature' ? ['/work/acme-api', '/work/acme-web'] : ['/work/acme-api'];
+  post({
+    command: 'loadGraph',
+    data,
+    repos,
+    activeRepoPath: repos[0],
+    isDegraded: name === 'large',
+    hasMore: name === 'large',
+    warning: name === 'large' ? 'Showing the 500 most recent commits.' : undefined,
+    headBranch: 'main',
+    aheadBehind: '↑2 ↓0'
+  });
 }
 
 // Auto-load on boot

@@ -1,56 +1,59 @@
-# GitSubway 🚇
+# GitSubway
 
-**Ultra-fast, zero-dependency Git commit graph visualizer styled as a metropolitan transit map.**
+Explore a Git repository as a subway map in VS Code. Each station is a commit. Follow a colored track toward older commits, or look for a hollow ring where branches merge.
 
-GitSubway transforms complex Git DAG histories into intuitive, elegant subway maps. Featuring greedy lane allocation, smooth cubic Bezier curve junctions, station interchange taxonomy, a 60 FPS sandboxed virtualized scroller, and interactive journey planning.
+## Open the map
 
----
+Install the local VSIX with **Extensions → Install from VSIX…** in VS Code 1.85 or newer. Git must be on your PATH. Open a workspace and click the GitSubway Activity Bar icon or run **GitSubway: Open Subway Map (Editor Tab)**.
 
-## ✨ Features
+The map opens in the editor. Click a station to inspect its message, author, parents, and references. Drag the divider or focus it and use the arrow keys to resize details. In narrow editors, details appear below the map. Use the minus button to collapse details and the panel icon in the toolbar to reopen them. Right-click for Git actions. Filter by author, subject, hash, or ref. **Milestones** hides ordinary stops. **Load more commits** appears at the bottom while more history is available.
 
-- 🚇 **Transit Map DAG Topology**: Visualizes branches, merges, and stashes as vibrant metro lines with interchange hubs and terminus stations.
-- 📐 **Greedy Lane Allocation**: Minimizes track crossings and optimizes visual clarity using discrete column assignment and trunk pinning.
-- 〰️ **Smooth Cubic Bezier Curves**: Connects parent and child commits using mathematical Bezier paths with guaranteed vertical exits before lane transfers.
-- ⚡ **Virtualized Scroller (60 FPS)**: Mounts visible rows with dynamic overscan buffers, ensuring silky-smooth scrolling across 5,000+ commits with under 25 MB RAM consumption.
-- 🔍 **Interactive Inspector & Real-Time Search**: Instant in-memory filtering by branch, author, hash, and regex message queries, with a slide-out commit flyout drawer.
-- 🗺️ **Transit Journey Planner**: Calculates optimal transit paths between any two commits, displaying station stops and line interchanges.
-- 🛠️ **Seamless SCM Workflows**: Checkout commits, branch creation, reset operations, and native side-by-side diffing directly from station context menus.
-- 🚀 **Zero Runtime Dependencies**: Ultra-lean extension bundle (< 150 KB VSIX) powered by an optimized esbuild dual-pipeline.
+![Subway Map with a merge selected and its inspector open](docs/map.png)
 
----
+The pulsing **Uncommitted Changes** station shows staged, modified, and untracked file counts. A file can be both staged and modified. Click to see the tracked changes from `git diff HEAD`. Untracked file contents are excluded. Before the first commit, the station has no parent.
 
-## 🚀 Getting Started
+## Plan a journey
 
-### Opening GitSubway
-1. Open any Git repository in VS Code.
-2. Click the **GitSubway** icon in the Activity Bar, or run the command:
-   ```
-   GitSubway: Open Subway Map
-   ```
-3. Use the top navigation bar to filter branches, search commits, or trigger a manual refresh.
+Alt-click a newer commit, then Alt-click an ancestor. On macOS, use Option-click. GitSubway highlights the shortest route through the loaded history and counts commits and branch changes. If the route is incomplete, clear the filter, load more history, and try again. **Clear route** resets the map.
 
----
+![Route planner highlighting five commits and one branch change](docs/journey.png)
 
-## ⚙️ Extension Settings
+## Work across repositories
 
-Configure GitSubway via **Settings** (`Ctrl+,` or `Cmd+,` searching for `gitsubway`):
+GitSubway checks each workspace folder, its enclosing repository, and immediate child folders. When several repositories are available, choose one in the map header. The selection is saved per workspace. Use **Select Repository** to scan again.
 
-| Setting | Default | Description |
-|---|---|---|
-| `gitsubway.maxCommits` | `1000` | Maximum number of commits fetched and rendered in the transit map (50 – 10,000). |
-| `gitsubway.autoRefresh` | `true` | Automatically refresh the transit map upon changes to `.git/HEAD` or `.git/refs/`. |
-| `gitsubway.rowHeight` | `40` | Spacing (in pixels) allocated per commit row (24 – 80 px). |
-| `gitsubway.laneWidth` | `24` | Horizontal spacing (in pixels) between transit tracks (16 – 48 px). |
+The sidebar lists branches, the 50 most recent commits, and an expanded Actions group. Click a branch to check it out or a commit to view its diff.
 
----
+![GitSubway sidebar with branches and recent stations](docs/sidebar.png)
 
-## 📋 Requirements
+## Commands
 
-- **VS Code**: Version `1.85.0` or higher.
-- **Git**: Git CLI installed and available in system `PATH`.
+Search for **GitSubway** in the Command Palette. Fetch, Pull, and Push also appear in the map header and the sidebar Actions group.
 
----
+| Command | ID | Effect |
+| --- | --- | --- |
+| Fetch | `gitsubway.fetch` | Download changes from the configured remote. |
+| Pull | `gitsubway.pull` | Integrate upstream changes using your Git configuration. |
+| Push | `gitsubway.push` | Send commits to the configured remote. |
+| Cherry-Pick | `gitsubway.cherryPick` | Apply a selected commit to the current branch. |
+| Revert | `gitsubway.revert` | Create a commit that reverses the selected change. |
+| Merge into HEAD | `gitsubway.merge` | Merge the selected commit into the current branch. |
+| Create Tag | `gitsubway.createTag` | Add a local lightweight tag at the selected commit. |
+| Select Repository | `gitsubway.selectRepo` | Switch the map, sidebar, and watcher together. |
 
-## 📄 License
+You can also refresh the graph, check out a commit, create a branch, compare with a parent, or reset. **Hard reset discards local tracked changes.** If Git reports conflicts, resolve them in Source Control or the terminal.
 
-GitSubway is open-source software licensed under the [MIT License](LICENSE).
+## Settings
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `gitsubway.maxCommits` | 1000 | Initial page size, from 50 to 10,000 commits. |
+| `gitsubway.autoRefresh` | true | Refresh after Git ref or index changes and editor saves. Use Refresh for external file edits. |
+| `gitsubway.rowHeight` | 40 | Minimum row height from 24 to 80 pixels. Compact rows hide the author line. |
+| `gitsubway.laneWidth` | 24 | Track spacing from 16 to 48 pixels. |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the local build, unit tests, VS Code host tests, and packaging checks. Screenshots and contributor files live in the source checkout.
+
+[MIT license](LICENSE)

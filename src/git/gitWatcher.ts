@@ -1,90 +1,45 @@
-/**
- * GitSubway Git Watcher
- *
- * Monitors .git/HEAD and .git/refs/** for changes and debounces
- * invalidation callbacks so auto-refresh fires after each terminal git operation.
- *
- * Uses VS Code's built-in FileSystemWatcher API so no extra polling overhead.
- */
-
-import * as vscode from 'vscode';
 import * as path from 'node:path';
+import type { Disposable, FileSystemWatcher } from 'vscode';
 
 export type InvalidationCallback = () => void;
+type Watch = (root: string, pattern: string) => Pick<FileSystemWatcher,
+  'onDidChange' | 'onDidCreate' | 'onDidDelete' | 'dispose'>;
 
 export class GitWatcher {
-  private readonly disposables: vscode.Disposable[] = [];
-  private debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly debounceMs: number;
+  private disposables: Disposable[] = [];
+  private timer?: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly repoPath: string,
     private readonly onInvalidate: InvalidationCallback,
-    debounceMs = 250
-  ) {
-    this.debounceMs = debounceMs;
+    private readonly debounceMs = 250,
+    private readonly watch: Watch = (root, pattern) => {
+      const vscode: typeof import('vscode') = require('vscode');
+      return vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(root, pattern));
+    }
+  ) {}
+
+  start() {
+    if (this.disposables.length) return;
+    const schedule = () => this.invalidate();
+    const watcher = this.watch(path.join(this.repoPath, '.git'), '{HEAD,index,packed-refs,refs/**}');
+    this.disposables.push(watcher.onDidChange(schedule), watcher.onDidCreate(schedule),
+      watcher.onDidDelete(schedule), watcher);
   }
 
-  /**
-   * Start watching .git/HEAD and .git/refs/** for filesystem changes.
-   * Safe to call multiple times — subsequent calls are no-ops.
-   */
-  public start(): void {
-    if (this.disposables.length > 0) return;
-
-    const gitDir = path.join(this.repoPath, '.git');
-
-    // Watch HEAD changes (checkout, commit, rebase)
-    const headPattern = new vscode.RelativePattern(
-      vscode.Uri.file(gitDir),
-      'HEAD'
-    );
-    const headWatcher = vscode.workspace.createFileSystemWatcher(headPattern);
-    headWatcher.onDidChange(() => this.scheduleInvalidation(), this, this.disposables);
-    headWatcher.onDidCreate(() => this.scheduleInvalidation(), this, this.disposables);
-    this.disposables.push(headWatcher);
-
-    // Watch refs changes (branch create/delete, tag, remote update)
-    const refsPattern = new vscode.RelativePattern(
-      vscode.Uri.file(gitDir),
-      'refs/**'
-    );
-    const refsWatcher = vscode.workspace.createFileSystemWatcher(refsPattern);
-    refsWatcher.onDidChange(() => this.scheduleInvalidation(), this, this.disposables);
-    refsWatcher.onDidCreate(() => this.scheduleInvalidation(), this, this.disposables);
-    refsWatcher.onDidDelete(() => this.scheduleInvalidation(), this, this.disposables);
-    this.disposables.push(refsWatcher);
-
-    // Also watch packed-refs for packed branch/tag updates
-    const packedRefsPattern = new vscode.RelativePattern(
-      vscode.Uri.file(gitDir),
-      'packed-refs'
-    );
-    const packedWatcher = vscode.workspace.createFileSystemWatcher(packedRefsPattern);
-    packedWatcher.onDidChange(() => this.scheduleInvalidation(), this, this.disposables);
-    this.disposables.push(packedWatcher);
+  onSave(filename: string) {
+    const relative = path.relative(this.repoPath, filename);
+    if (relative && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) this.invalidate();
   }
 
-  private scheduleInvalidation(): void {
-    if (this.debounceTimer !== undefined) {
-      clearTimeout(this.debounceTimer);
-    }
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = undefined;
-      this.onInvalidate();
-    }, this.debounceMs);
+  private invalidate() {
+    if (!this.disposables.length) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(this.onInvalidate, this.debounceMs);
   }
 
-  /** Stop all watchers and clear pending debounce. */
-  public dispose(): void {
-    if (this.debounceTimer !== undefined) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = undefined;
-    }
-    for (const d of this.disposables) {
-      d.dispose();
-    }
-    this.disposables.length = 0;
+  dispose() {
+    clearTimeout(this.timer);
+    for (const item of this.disposables.splice(0)) item.dispose();
   }
 }
-

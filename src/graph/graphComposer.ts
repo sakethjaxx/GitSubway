@@ -10,6 +10,7 @@ import type { RawCommit } from '../git/gitTypes';
 import type { VisualCommit, SubwayTrack, StationType, TransitPathResult } from './graphTypes';
 import { allocateLanes } from './laneAllocator';
 import {
+  DEFAULT_LAYOUT,
   computeTrackPath,
   computeStashLoopPath,
   colorForIndex,
@@ -41,6 +42,7 @@ function getStationType(
   commit: RawCommit,
   isTip: boolean
 ): StationType {
+  if (commit.hash === 'WORKING_TREE') return 'working_tree';
   if (commit.refs.some(isStashRef)) return 'stash';
   if (commit.parentHashes.length >= 2) return 'merge';
   if (isTip) return 'branch_tip';
@@ -51,7 +53,7 @@ function getStationType(
  * Builds the complete transit graph from a raw commit list.
  * Commits must be in topo-order (newest first), as returned by git log --topo-order.
  */
-export function buildTransitGraph(rawCommits: RawCommit[]): TransitGraphData {
+export function buildTransitGraph(rawCommits: RawCommit[], layout = DEFAULT_LAYOUT): TransitGraphData {
   if (rawCommits.length === 0) {
     return { commits: [], svgWidth: 0, svgHeight: 0, totalRows: 0 };
   }
@@ -62,15 +64,13 @@ export function buildTransitGraph(rawCommits: RawCommit[]): TransitGraphData {
   // Determine which commits are branch tips (no children in the commit set)
   const hasChildren = new Set<string>();
   for (const commit of rawCommits) {
+    if (commit.hash === 'WORKING_TREE') continue;
     for (const parent of commit.parentHashes) {
       hasChildren.add(parent);
     }
   }
 
   // Phase 2: Build VisualCommit array
-  const commitMap = new Map<string, RawCommit>();
-  for (const c of rawCommits) commitMap.set(c.hash, c);
-
   const visualCommits: VisualCommit[] = rawCommits.map((commit) => {
     const row = rows.get(commit.hash)!;
     const lane = lanes.get(commit.hash)!;
@@ -94,9 +94,9 @@ export function buildTransitGraph(rawCommits: RawCommit[]): TransitGraphData {
       if (isStash && pi > 0) {
         // Stash secondary parent: draw a dashed loop arc
         const stashLane = lane + 1;
-        pathData = computeStashLoopPath(row, lane, stashLane);
+        pathData = computeStashLoopPath(row, lane, stashLane, layout);
       } else {
-        pathData = computeTrackPath(row, lane, parentRow, parentLane);
+        pathData = computeTrackPath(row, lane, parentRow, parentLane, layout);
       }
 
       // Track color: first parent inherits commit color, merge-in tracks use parent color
@@ -125,7 +125,7 @@ export function buildTransitGraph(rawCommits: RawCommit[]): TransitGraphData {
     };
   });
 
-  const { width, height } = canvasDimensions(rawCommits.length, maxLane);
+  const { width, height } = canvasDimensions(rawCommits.length, maxLane, layout);
 
   return {
     commits: visualCommits,
@@ -161,21 +161,24 @@ export function findJourneyPath(
     commitByHash.set(c.shortHash, c);
   }
 
+  if (!commitByHash.has(sourceHash) || !commitByHash.has(targetHash)) return null;
+  sourceHash = commitByHash.get(sourceHash)!.hash;
+  targetHash = commitByHash.get(targetHash)!.hash;
   // BFS from source through parent links
   const queue: string[] = [sourceHash];
   const prev = new Map<string, string>();
   prev.set(sourceHash, '');
   let found = false;
 
-  while (queue.length > 0 && !found) {
-    const current = queue.shift()!;
+  for (let i = 0; i < queue.length && !found; i++) {
+    const current = queue[i];
     const commit = commitByHash.get(current);
     if (!commit) continue;
 
     for (const parentHash of commit.parentHashes) {
       if (prev.has(parentHash)) continue;
       prev.set(parentHash, current);
-      if (parentHash === targetHash || commitByHash.get(parentHash)?.shortHash === targetHash) {
+      if (parentHash === targetHash) {
         found = true;
         break;
       }
@@ -184,7 +187,6 @@ export function findJourneyPath(
   }
 
   if (!found && !prev.has(targetHash)) {
-    // Try reverse: BFS from target toward source
     return null;
   }
 
@@ -193,10 +195,11 @@ export function findJourneyPath(
   let cur = targetHash;
   while (cur) {
     const c = commitByHash.get(cur);
-    if (c) stops.unshift(c);
+    if (c) stops.push(c);
     cur = prev.get(cur) ?? '';
   }
 
+  stops.reverse();
   const interchanges = stops.filter(s => s.stationType === 'merge');
   const linesTraversed = [...new Set(stops.map(s => s.color))];
 
